@@ -1,0 +1,690 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flow Canvas</title>
+<style>
+:root{
+  --bg:#f3f4f7; --panel:#ffffff; --line:#d9dde3; --text:#1c2128; --muted:#6b7480;
+  --accent:#2f6feb; --bad:#d1242f; --badbg:#ffebe9; --edge:#b9c0ca; --nodeline:#8a94a3;
+  --code:#f0f2f5; --grid:#cfd4dc;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#0f1318; --panel:#171c23; --line:#2b323c; --text:#e3e8ee; --muted:#8d97a4;
+    --accent:#6ea8ff; --bad:#ff6b6b; --badbg:#3a1618; --edge:#3a434f; --nodeline:#6c7786;
+    --code:#1f262f; --grid:#262d37;
+  }
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{
+  background:var(--bg);color:var(--text);
+  font:14px/1.5 system-ui,-apple-system,"Segoe UI","Malgun Gothic",sans-serif;
+  display:grid;grid-template-rows:auto 1fr;
+}
+header{
+  display:flex;align-items:center;gap:10px;padding:8px 16px;
+  background:var(--panel);border-bottom:1px solid var(--line);
+}
+header h1{font-size:15px;margin:0 6px 0 0;font-weight:700}
+header .hint{color:var(--muted);font-size:12.5px;margin-left:auto}
+button{
+  font:inherit;color:var(--text);background:var(--panel);
+  border:1px solid var(--line);border-radius:6px;padding:4px 10px;cursor:pointer;
+}
+button:hover{border-color:var(--accent)}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+main{display:grid;grid-template-columns:230px minmax(0,1fr) 330px;min-height:0}
+aside,#detail{background:var(--panel);overflow:auto;min-height:0}
+aside{border-right:1px solid var(--line)}
+#detail{border-left:1px solid var(--line);padding:16px}
+
+#list{list-style:none;margin:0;padding:6px}
+#list li{display:flex;gap:8px;align-items:flex-start;padding:8px 10px;border-radius:6px;cursor:pointer}
+#list li:hover{background:var(--code)}
+#list li.sel{background:var(--code);box-shadow:inset 3px 0 0 var(--accent)}
+#list .t{font-size:13.5px;overflow-wrap:anywhere}
+#list .n{color:var(--muted);font-size:12px}
+.dot{flex:none;width:9px;height:9px;border-radius:50%;margin-top:6px;background:var(--edge)}
+.dot.warn{background:var(--bad)}
+
+#center{display:flex;flex-direction:column;min-height:0;min-width:0}
+#head{padding:10px 16px 8px;border-bottom:1px solid var(--line);background:var(--panel)}
+#head h2{font-size:16px;margin:0}
+#head p{margin:2px 0 0;color:var(--muted)}
+#controls{
+  display:flex;align-items:center;gap:8px;padding:8px 16px;flex-wrap:wrap;
+  border-bottom:1px solid var(--line);background:var(--panel);
+}
+#count{color:var(--muted);font-size:13px;min-width:56px;text-align:center}
+#scrub{display:flex;gap:4px;flex-wrap:wrap;margin-left:6px}
+#scrub button{width:22px;height:22px;padding:0;border-radius:50%;font-size:11px;color:var(--muted)}
+#scrub button.w{border-color:var(--bad);color:var(--bad)}
+#scrub button.done{background:var(--code)}
+#scrub button.cur{background:var(--accent);border-color:var(--accent);color:#fff}
+#scrub button.cur.w{background:var(--bad);border-color:var(--bad)}
+.legend{margin-left:auto;display:flex;gap:12px;color:var(--muted);font-size:12px}
+.legend i{display:inline-block;width:18px;vertical-align:middle;margin-right:4px;border-top:2px solid var(--accent)}
+.legend i.r{border-top-style:dashed}
+.legend i.x{border-top-color:var(--bad)}
+#err{margin:8px 16px 0;padding:8px 12px;border-radius:6px;background:var(--badbg);color:var(--bad);font-size:13px;white-space:pre-wrap}
+
+/* 캔버스 */
+#stage{flex:1;min-height:0;position:relative;overflow:hidden}
+#svg{width:100%;height:100%;display:block;cursor:grab;touch-action:none;user-select:none}
+#svg.panning{cursor:grabbing}
+.gd{fill:var(--grid)}
+.node{cursor:move}
+.node .box{fill:var(--panel);stroke:var(--nodeline);stroke-width:1.6}
+.node.on .box{stroke:var(--accent);stroke-width:2.6}
+.node.warn .box{stroke:var(--bad)}
+.node.dim{opacity:.45}
+.node text{fill:var(--text)}
+.node .nm{font:600 13.5px system-ui,"Segoe UI","Malgun Gothic",sans-serif;text-anchor:middle}
+.node .tag{font:11px system-ui,"Segoe UI","Malgun Gothic",sans-serif;fill:var(--muted);text-anchor:middle}
+.node .sep{stroke:var(--nodeline);stroke-width:1}
+.node .mt{font:12px ui-monospace,Consolas,"Cascadia Mono",monospace;fill:var(--muted)}
+.node .mt.on{fill:var(--text);font-weight:700}
+.node .mbg{fill:transparent}
+.node .mbg.on{fill:var(--accent);fill-opacity:.16}
+.edge line{stroke:var(--edge);stroke-width:1.5}
+.edge polygon{fill:var(--edge)}
+.edge.seen line{stroke:var(--nodeline)}
+.edge.seen polygon{fill:var(--nodeline)}
+.edge text{font:11px system-ui,sans-serif;fill:var(--muted)}
+.act{stroke:var(--accent);stroke-width:2.8;fill:none;stroke-linecap:round}
+.act.ret{stroke-dasharray:7 6}
+.acth,.tok{fill:var(--accent)}
+.act.warn{stroke:var(--bad)}
+.acth.warn,.tok.warn{fill:var(--bad)}
+.tok{stroke:var(--panel);stroke-width:2}
+.lbl rect{fill:var(--panel);stroke:var(--accent);stroke-width:1.3}
+.lbl.warn rect{stroke:var(--bad)}
+.lbl text{font:12px ui-monospace,Consolas,"Cascadia Mono",monospace;fill:var(--text)}
+.lbl .l1{font-weight:700}
+.lbl .l2{fill:var(--muted)}
+
+/* 상세 */
+#detail h3{margin:0 0 2px;font-size:12px;color:var(--muted);font-weight:600}
+#detail .route{font-size:15px;font-weight:700;margin-bottom:10px;overflow-wrap:anywhere}
+#detail .route em{font-style:normal;color:var(--muted);font-weight:400;padding:0 4px}
+#detail .sec{margin-top:12px}
+#detail pre{
+  margin:2px 0 0;padding:8px 10px;background:var(--code);border-radius:6px;
+  font:12.5px/1.45 ui-monospace,Consolas,"Cascadia Mono",monospace;white-space:pre-wrap;overflow-wrap:anywhere;
+}
+#detail .warnbox{
+  margin-top:14px;padding:10px 12px;border-radius:6px;background:var(--badbg);
+  border-left:4px solid var(--bad);color:var(--bad);font-weight:600;
+}
+.chip{display:inline-block;font-size:11.5px;border-radius:4px;padding:0 6px;background:var(--code);color:var(--muted);margin-left:6px}
+#drop{
+  position:fixed;inset:0;display:none;align-items:center;justify-content:center;z-index:9;
+  background:color-mix(in srgb,var(--accent) 18%,transparent);border:3px dashed var(--accent);
+  font-size:20px;font-weight:700;color:var(--accent);pointer-events:none;
+}
+body.drag #drop{display:flex}
+@media (max-width:1000px){
+  main{grid-template-columns:190px minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}
+  #detail{grid-column:1 / -1;border-left:0;border-top:1px solid var(--line);max-height:36vh}
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>Flow Canvas</h1>
+  <button id="openFiles">JSON 열기</button>
+  <button id="openDir">폴더 열기</button>
+  <input id="fileIn" type="file" accept=".json,application/json" multiple hidden>
+  <input id="dirIn" type="file" webkitdirectory hidden>
+  <span class="hint">← → 스텝 · Space 재생 · ↑ ↓ 흐름 전환 · 노드 드래그로 이동 · 휠로 확대</span>
+</header>
+<main>
+  <aside><ul id="list"></ul></aside>
+  <section id="center">
+    <div id="head"></div>
+    <div id="controls">
+      <button id="prev" title="이전 (←)">◀</button>
+      <span id="count"></span>
+      <button id="next" title="다음 (→)">▶</button>
+      <button id="play" title="자동 재생 (Space)">재생</button>
+      <div id="scrub"></div>
+      <div class="legend">
+        <span><i></i>호출</span><span><i class="r"></i>반환</span><span><i class="x"></i>주의</span>
+      </div>
+      <button id="fit">화면 맞춤</button>
+      <button id="relayout">자동 배치</button>
+    </div>
+    <div id="stage">
+      <svg id="svg">
+        <defs>
+          <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+            <circle class="gd" cx="1.2" cy="1.2" r="1.2"/>
+          </pattern>
+        </defs>
+        <rect width="100%" height="100%" fill="url(#grid)"/>
+        <g id="world"><g id="edges"></g><g id="nodes"></g><g id="ov"></g></g>
+      </svg>
+    </div>
+  </section>
+  <section id="detail"></section>
+</main>
+<div id="drop">JSON 파일을 여기에 놓으세요</div>
+
+<script>
+'use strict';
+
+/* ---------- 내장 샘플 (JSON을 열면 대체됩니다) ---------- */
+const SAMPLE = [
+  {
+    id: 'frame_normal',
+    title: '센서 프레임 1개 처리',
+    summary: '읽기 → 파싱 → 큐 → 송신 스레드 → 서버',
+    nodes: [
+      { id: 'm', name: 'main()', shape: 'circle', tag: 'entry' },
+      { id: 'c', name: 'Controller' },
+      { id: 's', name: 'SensorReader' },
+      { id: 'p', name: 'FrameParser' },
+      { id: 'q', name: 'PacketQueue' },
+      { id: 'n', name: 'NetSender', tag: 'thread' },
+      { id: 'v', name: 'Server', shape: 'circle', tag: '외부' }
+    ],
+    steps: [
+      { from: 'm', to: 'c', call: 'Run()', note: '메인 루프 시작.' },
+      { from: 'c', to: 's', call: 'ReadFrame()', note: '시리얼 포트에서 프레임 하나를 읽는다.' },
+      { from: 's', to: 'c', kind: 'return', call: 'RawFrame', data: { len: 64, head: '0xAA55' } },
+      { from: 'c', to: 'p', call: 'Parse(const RawFrame&)', data: { len: 64 } },
+      { from: 'p', call: 'ValidateCrc(frame)', data: 'crc16 == 0x3F1C', note: '파서 내부에서 CRC를 먼저 확인한다.' },
+      { from: 'p', to: 'c', kind: 'return', call: 'std::optional<Packet>', data: { id: 17, type: 'TEMP', value: 23.5 } },
+      { from: 'c', to: 'q', call: 'Push(Packet&&)', data: { id: 17 }, note: '소유권을 큐로 넘긴다 (move).' },
+      { from: 'n', to: 'q', call: 'Pop()', note: '송신 스레드가 큐에서 꺼낸다. 비어 있으면 대기.' },
+      { from: 'q', to: 'n', kind: 'return', call: 'Packet', data: { id: 17, type: 'TEMP', value: 23.5 } },
+      { from: 'n', to: 'v', call: 'send(fd, buf, len)', data: { len: 12 }, note: '직렬화한 12바이트를 TCP로 보낸다.' }
+    ]
+  },
+  {
+    id: 'frame_crc_error',
+    title: 'CRC 오류 프레임',
+    summary: '깨진 프레임은 파서에서 버려진다.',
+    nodes: [
+      { id: 'c', name: 'Controller' },
+      { id: 's', name: 'SensorReader' },
+      { id: 'p', name: 'FrameParser' }
+    ],
+    steps: [
+      { from: 'c', to: 's', call: 'ReadFrame()' },
+      { from: 's', to: 'c', kind: 'return', call: 'RawFrame', data: { len: 64, head: '0xAA55' } },
+      { from: 'c', to: 'p', call: 'Parse(const RawFrame&)', data: { len: 64 } },
+      { from: 'p', call: 'ValidateCrc(frame)', data: 'crc16 != 0x3F1C', note: 'CRC 불일치.' },
+      { from: 'p', to: 'c', kind: 'return', call: 'std::nullopt', warn: '오류가 로그 없이 버려진다. Controller는 이유를 알 수 없다.' },
+      { from: 'c', to: 's', call: 'ReadFrame()', note: '다음 프레임으로 넘어간다.' }
+    ]
+  }
+];
+
+/* ---------- 유틸 ---------- */
+const $ = q => document.querySelector(q);
+const SVGNS = 'http://www.w3.org/2000/svg';
+function h(tag, attrs, text) {
+  const e = document.createElement(tag);
+  for (const k in attrs || {}) e.setAttribute(k, attrs[k]);
+  if (text != null) e.textContent = text;
+  return e;
+}
+function s(tag, attrs, text) {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const k in attrs || {}) e.setAttribute(k, attrs[k]);
+  if (text != null) e.textContent = text;
+  return e;
+}
+const NAMEF = '600 13.5px system-ui, "Segoe UI", "Malgun Gothic", sans-serif';
+const MONOF = '12px ui-monospace, Consolas, "Cascadia Mono", monospace';
+const MONOB = '700 12px ui-monospace, Consolas, "Cascadia Mono", monospace';
+const mctx = document.createElement('canvas').getContext('2d');
+function tw(text, font) { mctx.font = font; return mctx.measureText(text).width; }
+function fitW(text, font, px) {
+  text = String(text);
+  if (tw(text, font) <= px) return text;
+  let lo = 0, hi = text.length;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (tw(text.slice(0, mid) + '…', font) <= px) lo = mid; else hi = mid - 1;
+  }
+  return text.slice(0, lo) + '…';
+}
+function compact(d) {
+  if (d === undefined || d === null) return '';
+  if (typeof d === 'string') return d;
+  return JSON.stringify(d).replace(/"([A-Za-z_]\w*)":/g, '$1: ').replace(/,/g, ', ');
+}
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+/* ---------- 입력 검증 ---------- */
+function normalize(f) {
+  if (!f || typeof f !== 'object') throw new Error('객체가 아닙니다');
+  if (!Array.isArray(f.nodes) || !f.nodes.length) throw new Error('nodes가 없습니다');
+  const nodes = f.nodes.map(a => ({
+    id: String(a.id), name: String(a.name || a.id),
+    shape: a.shape === 'circle' ? 'circle' : 'rect',
+    tag: a.tag ? String(a.tag) : '',
+    x: typeof a.x === 'number' ? a.x : null, y: typeof a.y === 'number' ? a.y : null
+  }));
+  const ids = new Set(nodes.map(a => a.id));
+  if (!Array.isArray(f.steps) || !f.steps.length) throw new Error('steps가 없습니다');
+  const steps = f.steps.map((st, i) => {
+    const from = String(st.from), to = st.to == null ? from : String(st.to);
+    if (!ids.has(from)) throw new Error(`steps[${i}].from "${from}"이 nodes에 없습니다`);
+    if (!ids.has(to)) throw new Error(`steps[${i}].to "${to}"이 nodes에 없습니다`);
+    return {
+      from, to, kind: st.kind === 'return' ? 'return' : 'call',
+      call: String(st.call == null ? '' : st.call), data: st.data, note: st.note, warn: st.warn
+    };
+  });
+  return { id: String(f.id || f.title || ''), title: String(f.title || f.id || '(제목 없음)'), summary: f.summary, nodes, steps };
+}
+
+/* ---------- 상태 ---------- */
+const HEAD = 38, MROW = 20;
+const state = { flows: [], f: 0, k: 0, nodes: {}, nodeList: [], edges: [], view: { x: 0, y: 0, s: 1 }, timer: null, anim: 0 };
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function setFlows(flows) {
+  state.flows = flows;
+  const ul = $('#list');
+  ul.replaceChildren();
+  flows.forEach((f, i) => {
+    const li = h('li');
+    li.append(h('span', { class: 'dot' + (f.steps.some(x => x.warn) ? ' warn' : '') }));
+    const box = h('div');
+    box.append(h('div', { class: 't' }, f.title), h('div', { class: 'n' }, `노드 ${f.nodes.length} · ${f.steps.length}스텝`));
+    li.append(box);
+    li.addEventListener('click', () => selectFlow(i));
+    ul.append(li);
+  });
+  selectFlow(0);
+}
+
+function selectFlow(i) {
+  if (!state.flows.length) return;
+  stopPlay();
+  state.f = clamp(i, 0, state.flows.length - 1);
+  [...$('#list').children].forEach((li, j) => li.classList.toggle('sel', j === state.f));
+  const sel = $('#list').children[state.f];
+  if (sel) sel.scrollIntoView({ block: 'nearest' });
+  const f = state.flows[state.f];
+  const head = $('#head');
+  head.replaceChildren(h('h2', null, f.title));
+  if (f.summary) head.append(h('p', null, f.summary));
+  buildStage(f, false);
+  buildScrub(f);
+  setStep(0, true);
+}
+
+/* ---------- 노드 / 배치 ---------- */
+function makeNode(a, f) {
+  const methods = [];
+  f.steps.forEach(st => {
+    if (st.kind === 'call' && st.to === a.id && st.call && !methods.includes(st.call)) methods.push(st.call);
+  });
+  const n = { id: a.id, name: a.name, tag: a.tag, circle: a.shape === 'circle', x: 0, y: 0 };
+  if (n.circle) {
+    n.methods = [];
+    n.r = clamp(tw(a.name, NAMEF) / 2 + 16, 38, 72);
+    n.w = n.h = n.r * 2;
+    n.label = fitW(a.name, NAMEF, n.r * 2 - 14);
+  } else {
+    n.methods = methods;
+    n.w = clamp(Math.max(tw(a.name, NAMEF) + 36, ...methods.map(m => tw(m, MONOF) + 28)), 150, 300);
+    n.h = HEAD + (methods.length ? methods.length * MROW + 12 : 0);
+    n.label = fitW(a.name, NAMEF, n.w - 20);
+  }
+  return n;
+}
+
+function autoLayout(f, list) {
+  // 등장 순서대로 격자에 지그재그로 놓는다. 연속으로 등장하는 노드가 서로 이웃하게 된다.
+  const seen = [];
+  f.steps.forEach(st => [st.from, st.to].forEach(id => { if (!seen.includes(id)) seen.push(id); }));
+  list.forEach(n => { if (!seen.includes(n.id)) seen.push(n.id); });
+  const cols = clamp(Math.round(Math.sqrt(seen.length * 1.4)), 1, seen.length);
+  const cw = Math.max(...list.map(n => n.w)) + 150, ch = Math.max(...list.map(n => n.h)) + 110;
+  seen.forEach((id, i) => {
+    const n = list.find(x => x.id === id);
+    const row = Math.floor(i / cols), c = row % 2 ? cols - 1 - (i % cols) : i % cols;
+    n.x = c * cw;
+    n.y = row * ch + (c % 2 ? 36 : 0);
+  });
+}
+
+function posKey(id) { return 'flowpos:' + id; }
+function loadPos(id) { try { return JSON.parse(localStorage.getItem(posKey(id)) || 'null'); } catch (e) { return null; } }
+function savePos() {
+  const f = state.flows[state.f], o = {};
+  state.nodeList.forEach(n => { o[n.id] = [Math.round(n.x), Math.round(n.y)]; });
+  try { localStorage.setItem(posKey(f.id), JSON.stringify(o)); } catch (e) {}
+}
+
+function buildStage(f, forceAuto) {
+  $('#edges').replaceChildren(); $('#nodes').replaceChildren(); $('#ov').replaceChildren();
+  state.nodeList = f.nodes.map(a => makeNode(a, f));
+  state.nodes = {};
+  state.nodeList.forEach(n => { state.nodes[n.id] = n; });
+  autoLayout(f, state.nodeList);
+  if (forceAuto) { try { localStorage.removeItem(posKey(f.id)); } catch (e) {} }
+  else {
+    f.nodes.forEach(a => { if (a.x != null && a.y != null) { state.nodes[a.id].x = a.x; state.nodes[a.id].y = a.y; } });
+    const saved = loadPos(f.id);
+    if (saved) state.nodeList.forEach(n => { if (saved[n.id]) { n.x = saved[n.id][0]; n.y = saved[n.id][1]; } });
+  }
+
+  state.nodeList.forEach(n => {
+    const g = s('g', { class: 'node', 'data-id': n.id });
+    if (n.tag) g.append(s('text', { class: 'tag', x: 0, y: -n.h / 2 - 7 }, '«' + n.tag + '»'));
+    if (n.circle) {
+      g.append(s('circle', { class: 'box', r: n.r }));
+      g.append(s('text', { class: 'nm', x: 0, y: 5 }, n.label));
+    } else {
+      g.append(s('rect', { class: 'box', x: -n.w / 2, y: -n.h / 2, width: n.w, height: n.h, rx: 6 }));
+      g.append(s('text', { class: 'nm', x: 0, y: -n.h / 2 + 24 }, n.label));
+      n.mEls = [];
+      if (n.methods.length) {
+        g.append(s('line', { class: 'sep', x1: -n.w / 2, x2: n.w / 2, y1: -n.h / 2 + HEAD, y2: -n.h / 2 + HEAD }));
+        n.methods.forEach((m, i) => {
+          const y = -n.h / 2 + HEAD + 6 + i * MROW;
+          const bg = s('rect', { class: 'mbg', x: -n.w / 2 + 4, y, width: n.w - 8, height: MROW, rx: 3 });
+          const t = s('text', { class: 'mt', x: -n.w / 2 + 12, y: y + 14 }, fitW(m, MONOF, n.w - 24));
+          g.append(bg, t);
+          n.mEls.push({ bg, t });
+        });
+      }
+    }
+    g.append(s('title', null, n.name));
+    n.g = g;
+    $('#nodes').append(g);
+    placeNode(n);
+  });
+
+  const emap = new Map();
+  f.steps.forEach((st, i) => {
+    if (st.from === st.to) return;
+    const key = [st.from, st.to].sort().join('\u0000');
+    let e = emap.get(key);
+    if (!e) { e = { a: st.from, b: st.to, steps: [], head: null }; emap.set(key, e); }
+    e.steps.push(i);
+    if (!e.head && st.kind !== 'return') e.head = st.to;
+  });
+  state.edges = [...emap.values()];
+  state.edges.forEach(e => {
+    if (!e.head) e.head = e.b;
+    e.g = s('g', { class: 'edge' });
+    e.line = s('line');
+    e.arrow = s('polygon', { points: '0,0 -10,-5 -10,5' });
+    e.nums = s('text');
+    e.g.append(e.line, e.arrow, e.nums);
+    $('#edges').append(e.g);
+  });
+  layoutEdges();
+  fit();
+}
+
+function placeNode(n) { n.g.setAttribute('transform', `translate(${n.x},${n.y})`); }
+
+function border(n, p) {
+  const dx = p.x - n.x, dy = p.y - n.y;
+  if (!dx && !dy) return { x: n.x, y: n.y };
+  if (n.circle) { const d = Math.hypot(dx, dy); return { x: n.x + dx / d * n.r, y: n.y + dy / d * n.r }; }
+  const k = Math.min(dx ? (n.w / 2) / Math.abs(dx) : Infinity, dy ? (n.h / 2) / Math.abs(dy) : Infinity);
+  return { x: n.x + dx * k, y: n.y + dy * k };
+}
+
+function layoutEdges() {
+  state.edges.forEach(e => {
+    const tail = state.nodes[e.head === e.a ? e.b : e.a], head = state.nodes[e.head];
+    const p1 = border(tail, head), p2 = border(head, tail);
+    e.line.setAttribute('x1', p1.x); e.line.setAttribute('y1', p1.y);
+    e.line.setAttribute('x2', p2.x); e.line.setAttribute('y2', p2.y);
+    const ang = Math.atan2(p2.y - p1.y, p2.x - p1.x) * 180 / Math.PI;
+    e.arrow.setAttribute('transform', `translate(${p2.x},${p2.y}) rotate(${ang})`);
+    const mx = (p1.x + p2.x) / 2, my = (p1.y + p2.y) / 2;
+    const horiz = Math.abs(p2.x - p1.x) >= Math.abs(p2.y - p1.y);
+    e.nums.setAttribute('x', horiz ? mx : mx - 10);
+    e.nums.setAttribute('y', horiz ? my + 17 : my + 4);
+    e.nums.setAttribute('text-anchor', horiz ? 'middle' : 'end');
+  });
+}
+
+/* ---------- 화면 이동 / 확대 ---------- */
+function applyView() {
+  const v = state.view, t = `translate(${v.x},${v.y}) scale(${v.s})`;
+  $('#world').setAttribute('transform', t);
+  $('#grid').setAttribute('patternTransform', t);
+}
+function fit() {
+  const r = $('#svg').getBoundingClientRect();
+  if (!state.nodeList.length || !r.width) return;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  state.nodeList.forEach(n => {
+    x0 = Math.min(x0, n.x - n.w / 2); x1 = Math.max(x1, n.x + n.w / 2);
+    y0 = Math.min(y0, n.y - n.h / 2 - 20); y1 = Math.max(y1, n.y + n.h / 2);
+  });
+  x0 -= 70; x1 += 70; y0 -= 70; y1 += 110;
+  const sc = clamp(Math.min(r.width / (x1 - x0), r.height / (y1 - y0)), 0.3, 1.25);
+  state.view = { s: sc, x: r.width / 2 - (x0 + x1) / 2 * sc, y: r.height / 2 - (y0 + y1) / 2 * sc };
+  applyView();
+}
+let drag = null;
+const svgEl = $('#svg');
+svgEl.addEventListener('pointerdown', e => {
+  if (e.button !== 0) return;
+  const g = e.target.closest ? e.target.closest('.node') : null;
+  const n = g ? state.nodes[g.getAttribute('data-id')] : null;
+  drag = { n, sx: e.clientX, sy: e.clientY, ox: n ? n.x : state.view.x, oy: n ? n.y : state.view.y };
+  svgEl.setPointerCapture(e.pointerId);
+  if (!n) svgEl.classList.add('panning');
+});
+svgEl.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
+  if (drag.n) {
+    drag.n.x = drag.ox + dx / state.view.s; drag.n.y = drag.oy + dy / state.view.s;
+    placeNode(drag.n); layoutEdges(); drawActive(false);
+  } else {
+    state.view.x = drag.ox + dx; state.view.y = drag.oy + dy; applyView();
+  }
+});
+function endDrag() { if (drag && drag.n) savePos(); drag = null; svgEl.classList.remove('panning'); }
+svgEl.addEventListener('pointerup', endDrag);
+svgEl.addEventListener('pointercancel', endDrag);
+svgEl.addEventListener('wheel', e => {
+  e.preventDefault();
+  const r = svgEl.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top, v = state.view;
+  const ns = clamp(v.s * (e.deltaY < 0 ? 1.12 : 1 / 1.12), 0.25, 2.5);
+  v.x = mx - (mx - v.x) * ns / v.s; v.y = my - (my - v.y) * ns / v.s; v.s = ns;
+  applyView();
+}, { passive: false });
+
+/* ---------- 스텝 ---------- */
+function buildScrub(f) {
+  const box = $('#scrub');
+  box.replaceChildren();
+  f.steps.forEach((st, i) => {
+    const b = h('button', { class: st.warn ? 'w' : '', title: `${i + 1}. ${st.call}`, 'aria-label': `스텝 ${i + 1}` }, String(i + 1));
+    b.addEventListener('click', () => { stopPlay(); setStep(i, true); });
+    box.append(b);
+  });
+}
+
+function setStep(k, animate) {
+  const f = state.flows[state.f];
+  if (!f) return;
+  k = clamp(k, 0, f.steps.length - 1);
+  state.k = k;
+  const st = f.steps[k];
+  const touched = new Set();
+  for (let i = 0; i <= k; i++) { touched.add(f.steps[i].from); touched.add(f.steps[i].to); }
+  state.nodeList.forEach(n => {
+    n.g.classList.toggle('on', n.id === st.from || n.id === st.to);
+    n.g.classList.toggle('warn', !!st.warn && (n.id === st.from || n.id === st.to));
+    n.g.classList.toggle('dim', !touched.has(n.id));
+    const mi = st.kind === 'call' && st.to === n.id ? n.methods.indexOf(st.call) : -1;
+    (n.mEls || []).forEach((m, i) => { m.bg.classList.toggle('on', i === mi); m.t.classList.toggle('on', i === mi); });
+  });
+  state.edges.forEach(e => {
+    const past = e.steps.filter(i => i < k);
+    e.g.classList.toggle('seen', e.steps.some(i => i <= k));
+    e.nums.textContent = past.map(i => i + 1).join(' · ');
+  });
+  [...$('#scrub').children].forEach((b, i) => { b.classList.toggle('cur', i === k); b.classList.toggle('done', i < k); });
+  $('#count').textContent = `${k + 1} / ${f.steps.length}`;
+  $('#prev').disabled = k === 0;
+  $('#next').disabled = k === f.steps.length - 1;
+  renderDetail(f, st, k);
+  drawActive(animate && !reduceMotion);
+}
+
+function drawActive(animate) {
+  const token = ++state.anim;
+  const ov = $('#ov');
+  ov.replaceChildren();
+  const f = state.flows[state.f];
+  if (!f) return;
+  const k = state.k, st = f.steps[k];
+  const A = state.nodes[st.from], B = state.nodes[st.to];
+  const self = A === B;
+  const cls = (st.warn ? ' warn' : '') + (st.kind === 'return' ? ' ret' : '');
+  const lines = [fitW(`${self ? '↻ ' : ''}${k + 1}. ${st.call}`, MONOB, 320)];
+  const cd = compact(st.data);
+  if (cd) lines.push(fitW(cd, MONOF, 320));
+  const bw = Math.max(...lines.map((t, i) => tw(t, i ? MONOF : MONOB))) + 22, bh = lines.length * 18 + 12;
+  let cx, cy, run = null;
+
+  if (self) {
+    cx = A.x; cy = A.y + A.h / 2 + 22 + bh / 2;
+    ov.append(s('line', { class: 'act' + cls, x1: A.x, y1: A.y + A.h / 2, x2: A.x, y2: cy - bh / 2 }));
+  } else {
+    const p1 = border(A, B), p2 = border(B, A);
+    const ang = Math.atan2(p2.y - p1.y, p2.x - p1.x) * 180 / Math.PI;
+    const line = s('line', { class: 'act' + cls, x1: p1.x, y1: p1.y });
+    const head = s('polygon', { class: 'acth' + cls, points: '0,0 -12,-6 -12,6' });
+    const tok = s('circle', { class: 'tok' + cls, r: 7 });
+    const place = t => {
+      const x = p1.x + (p2.x - p1.x) * t, y = p1.y + (p2.y - p1.y) * t;
+      line.setAttribute('x2', x); line.setAttribute('y2', y);
+      head.setAttribute('transform', `translate(${x},${y}) rotate(${ang})`);
+      tok.setAttribute('cx', x); tok.setAttribute('cy', y);
+    };
+    ov.append(line, head);
+    const mx = (p1.x + p2.x) / 2, my = (p1.y + p2.y) / 2;
+    if (Math.abs(p2.x - p1.x) >= Math.abs(p2.y - p1.y)) { cx = mx; cy = my - bh / 2 - 12; }
+    else { cx = mx + bw / 2 + 14; cy = my; }
+    if (animate) { ov.append(tok); place(0); run = place; } else place(1);
+    if (run) {
+      const t0 = performance.now(), D = 650;
+      (function frame(now) {
+        if (token !== state.anim) return;
+        let p = clamp((now - t0) / D, 0, 1);
+        p = p < .5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+        run(p);
+        if (p < 1) requestAnimationFrame(frame); else tok.remove();
+      })(t0);
+    }
+  }
+  const lb = s('g', { class: 'lbl' + (st.warn ? ' warn' : '') });
+  lb.append(s('rect', { x: cx - bw / 2, y: cy - bh / 2, width: bw, height: bh, rx: 5 }));
+  lines.forEach((t, i) => lb.append(s('text', { class: i ? 'l2' : 'l1', x: cx - bw / 2 + 11, y: cy - bh / 2 + 19 + i * 18 }, t)));
+  ov.append(lb);
+}
+
+function renderDetail(f, st, k) {
+  const name = id => (f.nodes.find(a => a.id === id) || {}).name || id;
+  const box = $('#detail');
+  box.replaceChildren();
+  const top = h('h3', null, `스텝 ${k + 1} / ${f.steps.length}`);
+  top.append(h('span', { class: 'chip' }, st.from === st.to ? '내부 호출' : st.kind === 'return' ? '반환' : '호출'));
+  box.append(top);
+  const route = h('div', { class: 'route' });
+  if (st.from === st.to) route.textContent = name(st.from);
+  else route.append(document.createTextNode(name(st.from)), h('em', null, '→'), document.createTextNode(name(st.to)));
+  box.append(route);
+  const sec = (title, node) => { const d = h('div', { class: 'sec' }); d.append(h('h3', null, title), node); box.append(d); };
+  if (st.call) sec(st.kind === 'return' ? '반환 타입' : '호출', h('pre', null, st.call));
+  if (st.data !== undefined && st.data !== null) {
+    sec(st.kind === 'return' ? '반환 데이터' : '전달 데이터', h('pre', null, typeof st.data === 'string' ? st.data : JSON.stringify(st.data, null, 2)));
+  }
+  if (st.note) sec('설명', h('div', null, st.note));
+  if (st.warn) box.append(h('div', { class: 'warnbox' }, st.warn));
+}
+
+/* ---------- 재생 / 입력 ---------- */
+function stopPlay() {
+  if (state.timer) { clearInterval(state.timer); state.timer = null; }
+  $('#play').textContent = '재생';
+}
+function togglePlay() {
+  if (state.timer) return stopPlay();
+  const f = state.flows[state.f];
+  if (!f) return;
+  if (state.k >= f.steps.length - 1) setStep(0, true);
+  $('#play').textContent = '정지';
+  state.timer = setInterval(() => {
+    if (state.k >= f.steps.length - 1) return stopPlay();
+    setStep(state.k + 1, true);
+  }, 1700);
+}
+$('#prev').addEventListener('click', () => { stopPlay(); setStep(state.k - 1, false); });
+$('#next').addEventListener('click', () => { stopPlay(); setStep(state.k + 1, true); });
+$('#play').addEventListener('click', togglePlay);
+$('#fit').addEventListener('click', fit);
+$('#relayout').addEventListener('click', () => { buildStage(state.flows[state.f], true); setStep(state.k, false); });
+document.addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const map = {
+    ArrowRight: () => { stopPlay(); setStep(state.k + 1, true); },
+    ArrowLeft: () => { stopPlay(); setStep(state.k - 1, false); },
+    ArrowDown: () => selectFlow(state.f + 1),
+    ArrowUp: () => selectFlow(state.f - 1),
+    Home: () => { stopPlay(); setStep(0, false); },
+    End: () => { stopPlay(); setStep(Infinity, false); },
+    ' ': togglePlay
+  };
+  if (map[e.key]) { e.preventDefault(); if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); map[e.key](); }
+});
+
+async function loadFiles(fileList) {
+  const flows = [], errs = [];
+  const files = [...fileList].filter(f => /\.json$/i.test(f.name)).sort((a, b) => a.name.localeCompare(b.name));
+  for (const file of files) {
+    try {
+      const j = JSON.parse(await file.text());
+      (Array.isArray(j) ? j : [j]).forEach((t, i) => {
+        try { flows.push(normalize(t)); }
+        catch (e) { errs.push(`${file.name}${Array.isArray(j) ? `[${i}]` : ''}: ${e.message}`); }
+      });
+    } catch (e) { errs.push(`${file.name}: JSON 파싱 실패 (${e.message})`); }
+  }
+  if (!files.length) errs.push('JSON 파일이 없습니다.');
+  const old = $('#err');
+  if (old) old.remove();
+  if (errs.length) $('#center').prepend(h('div', { id: 'err' }, errs.join('\n')));
+  if (flows.length) setFlows(flows);
+}
+$('#openFiles').addEventListener('click', () => $('#fileIn').click());
+$('#openDir').addEventListener('click', () => $('#dirIn').click());
+$('#fileIn').addEventListener('change', e => { loadFiles(e.target.files); e.target.value = ''; });
+$('#dirIn').addEventListener('change', e => { loadFiles(e.target.files); e.target.value = ''; });
+let dragDepth = 0;
+addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; document.body.classList.add('drag'); });
+addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('drag'); } });
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => {
+  e.preventDefault(); dragDepth = 0; document.body.classList.remove('drag');
+  if (e.dataTransfer && e.dataTransfer.files.length) loadFiles(e.dataTransfer.files);
+});
+
+setFlows(SAMPLE.map(normalize));
+</script>
+</body>
+</html>
